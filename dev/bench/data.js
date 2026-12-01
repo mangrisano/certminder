@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1790372647952,
+  "lastUpdate": 1796132261987,
   "repoUrl": "https://github.com/mangrisano/certminder",
   "entries": {
     "certminder benchmarks": [
@@ -684,6 +684,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0004396564076933796",
             "extra": "mean: 6.685661457515166 msec\nrounds: 153"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "michele.angrisano@gmail.com",
+            "name": "Michele Angrisano",
+            "username": "mangrisano"
+          },
+          "committer": {
+            "email": "michele.angrisano@gmail.com",
+            "name": "Michele Angrisano",
+            "username": "mangrisano"
+          },
+          "distinct": true,
+          "id": "ad9550ee8d20818000b04a1efa43af1fe3cf91fb",
+          "message": "chore(release): 2.6.0",
+          "timestamp": "2026-12-01T14:37:20+01:00",
+          "tree_id": "0b1ed061411d79bbd62493ee0b312225123a531f",
+          "url": "https://github.com/mangrisano/certminder/commit/ad9550ee8d20818000b04a1efa43af1fe3cf91fb"
+        },
+        "date": 1796132261401,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "benchmarks/bench_perf.py::test_detect_problems",
+            "value": 15165.843823137851,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012706210635973263",
+            "extra": "mean: 65.9376432766863 usec\nrounds: 171"
+          },
+          {
+            "name": "benchmarks/bench_perf.py::test_detect_problems_batch",
+            "value": 155.29312946302494,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001021715875142583",
+            "extra": "mean: 6.439434915490569 msec\nrounds: 142"
           }
         ]
       }
