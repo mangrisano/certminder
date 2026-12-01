@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -123,8 +124,55 @@ def _build_target(raw: dict[str, Any], defaults: dict[str, Any]) -> Target:
             raise ConfigError(
                 f"{sorted(host_only)} apply to 'host' targets, not 'file', in {raw!r}"
             )
+    _validate_values(merged, raw)
     _validate_policy_keys(merged, raw)
     return Target(**merged)
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_positive_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
+def _validate_values(merged: dict[str, Any], raw: dict[str, Any]) -> None:
+    """Reject values certinspect would refuse with exit 2 on every cycle.
+
+    Mutates ``merged["critical_days"]`` when only ``days`` was lowered below
+    the default critical window, so ``days: 7`` alone still works.
+    """
+    port = merged.get("port")
+    if port is not None and not (_is_int(port) and 1 <= port <= 65535):
+        raise ConfigError(f"'port' must be an integer from 1 to 65535 in {raw!r}")
+    for key in ("timeout", "connect_timeout", "read_timeout"):
+        value = merged.get(key)
+        if value is not None and not _is_positive_number(value):
+            raise ConfigError(
+                f"{key!r} must be a positive number of seconds in {raw!r}"
+            )
+    retries = merged.get("retries")
+    if retries is not None and not (_is_int(retries) and retries >= 0):
+        raise ConfigError(f"'retries' must be an integer >= 0 in {raw!r}")
+    for key in ("days", "critical_days", "not_after_max"):
+        value = merged.get(key)
+        if value is not None and not _is_int(value):
+            raise ConfigError(f"{key!r} must be an integer in {raw!r}")
+    days = merged.get("days", Target.days)
+    if "critical_days" not in merged and days < Target.critical_days:
+        merged["critical_days"] = days
+    critical_days = merged.get("critical_days", Target.critical_days)
+    if critical_days > days:
+        raise ConfigError(
+            f"'critical_days' ({critical_days}) must not exceed 'days' ({days}) "
+            f"in {raw!r}"
+        )
 
 
 def _validate_policy_keys(merged: dict[str, Any], raw: dict[str, Any]) -> None:
@@ -182,6 +230,11 @@ def _build_discover_source(
     unknown = set(merged) - (_TARGET_KEYS - {"host", "file"})
     if unknown:
         raise ConfigError(f"unknown discover keys {sorted(unknown)} in {raw!r}")
+    if not _is_positive_number(discover_timeout):
+        raise ConfigError(
+            f"'discover_timeout' must be a positive number of seconds in {raw!r}"
+        )
+    _validate_values(merged, raw)
     _validate_policy_keys(merged, raw)
     return DiscoverSource(
         domain=domain,

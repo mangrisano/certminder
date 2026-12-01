@@ -871,3 +871,39 @@ def test_notifier_error_does_not_echo_resolved_secrets(tmp_path, monkeypatch):
     assert "s3cr3t-value" not in message
     assert "notifier #1 is missing 'type'" in message
     assert "password" in message
+
+
+@pytest.mark.parametrize(
+    "setting,message",
+    [
+        ("port: 0", "'port' must be an integer from 1 to 65535"),
+        ("port: 70000", "'port' must be an integer from 1 to 65535"),
+        ("timeout: 0", "'timeout' must be a positive number"),
+        ("connect_timeout: -1", "'connect_timeout' must be a positive number"),
+        ("read_timeout: .inf", "'read_timeout' must be a positive number"),
+        ("retries: -1", "'retries' must be an integer >= 0"),
+        ("days: soon", "'days' must be an integer"),
+        (
+            "critical_days: 40",
+            "'critical_days' \\(40\\) must not exceed 'days' \\(30\\)",
+        ),
+    ],
+)
+def test_values_certinspect_would_reject_fail_at_load(tmp_path, setting, message):
+    path = _write(tmp_path, f"targets:\n  - host: example.com\n    {setting}\n")
+    with pytest.raises(ConfigError, match=message):
+        load_config(path)
+
+
+def test_lowering_days_alone_lowers_the_critical_window(tmp_path):
+    path = _write(tmp_path, "targets:\n  - host: example.com\n    days: 7\n")
+    target = load_config(path).targets[0]
+    assert (target.days, target.critical_days) == (7, 7)
+
+
+def test_invalid_discover_timeout_is_error(tmp_path):
+    path = _write(
+        tmp_path, "discover:\n  - domain: example.com\n    discover_timeout: 0\n"
+    )
+    with pytest.raises(ConfigError, match="'discover_timeout' must be a positive"):
+        load_config(path)

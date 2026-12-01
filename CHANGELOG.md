@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Target values that certinspect rejects are caught at config load instead of
+  turning into an `UNREACHABLE` alert on every cycle: `port` outside 1–65535,
+  non-positive or non-finite timeouts (including `discover_timeout`), negative
+  `retries`, non-integer `days`/`critical_days`/`not_after_max`, and
+  `critical_days` greater than `days`. Setting only `days` below the default
+  `critical_days` (15) now lowers the critical window with it, so `days: 7`
+  alone works.
+
 ## [2.5.2] - 2026-09-25
 
 ### Security

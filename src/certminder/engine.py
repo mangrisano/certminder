@@ -22,8 +22,9 @@ from certminder.models import CheckResult, Status, Target
 # fetched and analysed; it simply has a problem).
 _ANALYSED_CODES = {0, 3, 4, 5, 6, 7, 9}
 
-# certinspect bounds each OCSP/CRL/CA-issuer download to 60 s; a verified host
-# check can chain up to three of them (OCSP, the CRL fallback, a fetched issuer).
+# certinspect bounds each OCSP/CRL/CA-issuer download to 60 s. The usual worst
+# case is three of them (OCSP, the CRL fallback, a fetched issuer); further
+# OCSP/CRL URLs are only tried after one fails, typically within `timeout`.
 _REVOCATION_FETCH_BUDGET = 3 * 60.0
 # Process start-up, DNS resolution and the retry back-off.
 _PROCESS_SLACK = 30.0
@@ -32,11 +33,11 @@ _PROCESS_SLACK = 30.0
 def subprocess_timeout(target: Target) -> float:
     """The longest a certinspect run for ``target`` can legitimately take.
 
-    A host check does one TLS handshake, plus a second, verified one when
-    ``verify`` is on, each retried up to ``retries`` times and each bounded by
-    the connect and read timeouts; verification then adds the revocation
-    downloads. Killing certinspect any earlier would turn a slow but healthy
-    endpoint into a false UNREACHABLE.
+    A verified host check is one TLS handshake, plus an unverified one only
+    when verification fails, so two in the worst case; each is retried up to
+    ``retries`` times and bounded by the connect and read timeouts.
+    Verification adds the revocation downloads. Killing certinspect any
+    earlier would turn a slow but healthy endpoint into a false UNREACHABLE.
     """
     if target.file is not None:
         return float(target.timeout) + _PROCESS_SLACK
