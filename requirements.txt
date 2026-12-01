@@ -1,2 +1,2 @@
-certinspect>=2.4.5
+certinspect>=2.7.0
 PyYAML>=6.0.3

@@ -133,6 +133,23 @@ def test_check_requires_exactly_one_of_host_or_file(capsys):
     assert "exactly one" in capsys.readouterr().err
 
 
+def test_check_file_forwards_password_env(monkeypatch):
+    seen = {}
+
+    def runner(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", runner)
+    assert main(["check", "--file", "/etc/certs/a.p12", "--password-env", "P"]) == 0
+    assert seen["cmd"][seen["cmd"].index("--password-env") + 1] == "P"
+
+
+def test_check_rejects_password_env_for_a_host(capsys):
+    assert main(["check", "example.com", "--password-env", "P"]) == 2
+    assert "--file only" in capsys.readouterr().err
+
+
 def test_once_rejects_an_invalid_notifier_cleanly(tmp_path, capsys, monkeypatch):
     def unexpected(*a, **k):
         raise AssertionError("no cycle should run with a bad notifier")

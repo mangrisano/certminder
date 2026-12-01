@@ -49,7 +49,8 @@ defaults:
   timeout: 5
   retries: 2          # retry transient connection failures (avoids false UNREACHABLE)
   # connect_timeout / read_timeout: split the single timeout if a server has a
-  # slow handshake (both default to `timeout`). Needs certinspect >= 1.11.
+  # slow handshake (both default to `timeout`).
+  # ip_version: 4      # connect over IPv4 only (or 6 for IPv6 only); hosts only
   # Optional maximum-validity policy (certinspect exit code 9 ->
   # POLICY_VIOLATION). Use ONE of the two:
   #   cab_forum: true      # date-aware CA/Browser Forum cap (398->200->100->47)
@@ -59,6 +60,7 @@ defaults:
   #   require_must_staple: true    # require the OCSP Must-Staple extension
   #   require_revocation_check: true # require OCSP/CRL to return GOOD
   #   min_tls_version: TLSv1.2     # fail below this negotiated TLS version
+  #   check_legacy_tls: true       # fail if the server still accepts TLS 1.0/1.1
   # Or apply a whole bundle at once with a named profile (an intensity ladder,
   # not a compliance standard); explicit checks above still override it:
   #   profile: standard            # one of: lenient, standard, strict
@@ -123,6 +125,7 @@ targets:
     require_must_staple: true   # must carry the OCSP Must-Staple extension
     require_revocation_check: true # OCSP/CRL must prove it is GOOD
     min_tls_version: TLSv1.2    # must negotiate at least TLS 1.2
+    check_legacy_tls: true      # must refuse TLS 1.0 and TLS 1.1
 
   - host: strict.example.com
     profile: strict             # one-flag hardening bundle (lenient/standard/strict)
@@ -137,9 +140,15 @@ targets:
 
   # 'file:' watches a local certificate (PEM/DER) instead of a live host, e.g.
   # one rotated onto disk before deployment. port/starttls/min_tls_version/
-  # require_revocation_check don't apply and are rejected here.
+  # require_revocation_check/check_legacy_tls/ip_version don't apply and are
+  # rejected here.
   - file: /etc/ssl/certs/vendored-leaf.pem
     label: "Vendored leaf"
+
+  # A PKCS#12 bundle (.p12/.pfx): password_env names the variable holding the
+  # passphrase (environment or .env); the value never goes on a command line.
+  - file: /etc/ssl/private/server.p12
+    password_env: P12_PASSWORD
 
 # Groups apply shared settings to a set of targets, so a whole installation on
 # its own internal CA is configured once instead of per host. Precedence:

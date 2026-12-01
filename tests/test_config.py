@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from certminder.config import ConfigError, load_config, parse_duration
@@ -887,6 +889,7 @@ def test_notifier_error_does_not_echo_resolved_secrets(tmp_path, monkeypatch):
             "critical_days: 40",
             "'critical_days' \\(40\\) must not exceed 'days' \\(30\\)",
         ),
+        ("ip_version: 5", "'ip_version' must be 4 or 6"),
     ],
 )
 def test_values_certinspect_would_reject_fail_at_load(tmp_path, setting, message):
@@ -906,4 +909,77 @@ def test_invalid_discover_timeout_is_error(tmp_path):
         tmp_path, "discover:\n  - domain: example.com\n    discover_timeout: 0\n"
     )
     with pytest.raises(ConfigError, match="'discover_timeout' must be a positive"):
+        load_config(path)
+
+
+def test_legacy_tls_and_ip_version_target_keys(tmp_path):
+    path = _write(
+        tmp_path,
+        """
+        targets:
+          - host: example.com
+            check_legacy_tls: true
+            ip_version: 6
+        """,
+    )
+    target = load_config(path).targets[0]
+    assert target.check_legacy_tls is True
+    assert target.ip_version == 6
+
+
+@pytest.mark.parametrize("key,value", [("check_legacy_tls", True), ("ip_version", 4)])
+def test_file_target_rejects_new_host_only_keys(tmp_path, key, value):
+    path = _write(
+        tmp_path,
+        f"targets:\n  - file: /etc/certs/leaf.pem\n    {key}: {str(value).lower()}\n",
+    )
+    with pytest.raises(ConfigError, match="apply to 'host' targets"):
+        load_config(path)
+
+
+def test_password_env_from_env_file_reaches_certinspect(tmp_path, monkeypatch):
+    environ = {k: v for k, v in os.environ.items() if k != "P12_PASSWORD"}
+    monkeypatch.setattr(os, "environ", environ)
+    (tmp_path / ".env").write_text("P12_PASSWORD=s3cr3t\n")
+    path = _write(
+        tmp_path,
+        """
+        targets:
+          - file: /etc/certs/bundle.p12
+            password_env: P12_PASSWORD
+        """,
+    )
+    target = load_config(path).targets[0]
+    assert target.password_env == "P12_PASSWORD"
+    assert environ["P12_PASSWORD"] == "s3cr3t"
+
+
+def test_unset_password_env_is_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("P12_PASSWORD", raising=False)
+    path = _write(
+        tmp_path,
+        "targets:\n  - file: /etc/certs/bundle.p12\n    password_env: P12_PASSWORD\n",
+    )
+    with pytest.raises(ConfigError, match="'P12_PASSWORD' for /etc/certs/bundle.p12"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "targets:\n  - host: example.com\n    password_env: P\n",
+        "discover:\n  - domain: example.com\n    password_env: P\n",
+    ],
+)
+def test_password_env_is_rejected_for_hosts(tmp_path, entry):
+    with pytest.raises(ConfigError, match="apply to 'file' targets"):
+        load_config(_write(tmp_path, entry))
+
+
+def test_password_env_must_be_a_variable_name(tmp_path):
+    path = _write(
+        tmp_path,
+        "targets:\n  - file: /etc/certs/bundle.p12\n    password_env: not-a-name\n",
+    )
+    with pytest.raises(ConfigError, match="must be an environment variable name"):
         load_config(path)

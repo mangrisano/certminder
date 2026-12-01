@@ -16,6 +16,7 @@ from certminder.models import DiscoverSource, EventKind, Target
 
 _DURATION_RE = re.compile(r"^\s*(\d+)\s*([smhd])\s*$", re.IGNORECASE)
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Mirrors certinspect's --profile choices: a named bundle of the opt-in policy
 # checks (a plain intensity ladder, not a compliance standard).
@@ -51,6 +52,9 @@ _TARGET_KEYS = {
     "require_must_staple",
     "require_revocation_check",
     "min_tls_version",
+    "check_legacy_tls",
+    "ip_version",
+    "password_env",
     "profile",
     "expect",
     "label",
@@ -58,7 +62,18 @@ _TARGET_KEYS = {
 
 # Flags that need a live TLS handshake; meaningless (and rejected by
 # certinspect itself) for a 'file' target.
-_HOST_ONLY_KEYS = {"port", "starttls", "min_tls_version", "require_revocation_check"}
+_HOST_ONLY_KEYS = {
+    "port",
+    "starttls",
+    "min_tls_version",
+    "require_revocation_check",
+    "check_legacy_tls",
+    "ip_version",
+}
+
+# Flags that only apply to a local certificate file (certinspect rejects them
+# for host targets).
+_FILE_ONLY_KEYS = {"password_env"}
 
 # Keys that only make sense with chain verification on (certinspect rejects
 # them with --no-verify).
@@ -124,9 +139,26 @@ def _build_target(raw: dict[str, Any], defaults: dict[str, Any]) -> Target:
             raise ConfigError(
                 f"{sorted(host_only)} apply to 'host' targets, not 'file', in {raw!r}"
             )
+        password_env = merged.get("password_env")
+        if password_env is not None and not (
+            isinstance(password_env, str) and _ENV_NAME_RE.fullmatch(password_env)
+        ):
+            raise ConfigError(
+                f"'password_env' must be an environment variable name in {raw!r}"
+            )
+    else:
+        _reject_file_only_keys(raw)
     _validate_values(merged, raw)
     _validate_policy_keys(merged, raw)
     return Target(**merged)
+
+
+def _reject_file_only_keys(raw: dict[str, Any]) -> None:
+    file_only = _FILE_ONLY_KEYS & set(raw)
+    if file_only:
+        raise ConfigError(
+            f"{sorted(file_only)} apply to 'file' targets, not hosts, in {raw!r}"
+        )
 
 
 def _is_int(value: Any) -> bool:
@@ -173,6 +205,9 @@ def _validate_values(merged: dict[str, Any], raw: dict[str, Any]) -> None:
             f"'critical_days' ({critical_days}) must not exceed 'days' ({days}) "
             f"in {raw!r}"
         )
+    ip_version = merged.get("ip_version")
+    if ip_version is not None and (not _is_int(ip_version) or ip_version not in (4, 6)):
+        raise ConfigError(f"'ip_version' must be 4 or 6 in {raw!r}")
 
 
 def _validate_policy_keys(merged: dict[str, Any], raw: dict[str, Any]) -> None:
@@ -234,6 +269,9 @@ def _build_discover_source(
         raise ConfigError(
             f"'discover_timeout' must be a positive number of seconds in {raw!r}"
         )
+    _reject_file_only_keys(raw)
+    # Discovered hosts never read a file: drop a password_env inherited from defaults.
+    merged.pop("password_env", None)
     _validate_values(merged, raw)
     _validate_policy_keys(merged, raw)
     return DiscoverSource(
@@ -291,6 +329,24 @@ def _build_notifiers(raw_notifiers: list[dict[str, Any]]) -> list[NotifierConfig
     return notifiers
 
 
+def _export_password_vars(targets: list[Target], env: dict[str, str]) -> None:
+    """Check each ``password_env`` is set and visible to certinspect.
+
+    certinspect reads the PKCS#12 passphrase from its own environment, which it
+    inherits from ``os.environ``; a variable defined only in the ``.env``
+    secrets file is copied there, never onto the command line.
+    """
+    for target in targets:
+        name = target.password_env
+        if name is None or target.file is None:
+            continue
+        if name not in env:
+            raise ConfigError(
+                f"password_env variable {name!r} for {target.name} is not set"
+            )
+        os.environ.setdefault(name, env[name])
+
+
 def load_config(path: str | Path) -> Config:
     """Read, parse and validate the configuration at ``path``."""
     path = Path(path).expanduser()
@@ -314,7 +370,8 @@ def load_config(path: str | Path) -> Config:
             if isinstance(raw_secrets_file, str)
             else raw_secrets_file
         )
-        data = interpolate_all(data, load_environment(path, secrets_file))
+        env = load_environment(path, secrets_file)
+        data = interpolate_all(data, env)
     except EnvError as exc:
         raise ConfigError(str(exc)) from exc
 
@@ -325,6 +382,7 @@ def load_config(path: str | Path) -> Config:
 
     if not targets and not discover_sources:
         raise ConfigError("at least one target or discover entry is required")
+    _export_password_vars(targets, env)
 
     notifiers = _build_notifiers(data.get("notifiers"))
 

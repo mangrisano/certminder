@@ -94,6 +94,7 @@ targets:
     require_must_staple: true # require the OCSP Must-Staple extension
     require_revocation_check: true # fail if OCSP/CRL cannot prove GOOD
     min_tls_version: TLSv1.2 # require at least TLS 1.2
+    check_legacy_tls: true # fail if TLS 1.0/1.1 are still accepted
   - host: strict.example.com
     profile: strict # one-flag hardening bundle (lenient/standard/strict)
 ```
@@ -101,8 +102,10 @@ targets:
 The opt-in **policy checks** (all raise `POLICY_VIOLATION`) are: `cab_forum` or
 `not_after_max` (maximum validity), `require_sct` (Certificate Transparency),
 `require_must_staple` (OCSP Must-Staple), `require_revocation_check` (OCSP/CRL
-must return a definitive `GOOD` verdict), and `min_tls_version` (minimum
-negotiated TLS version). `cab_forum` and `not_after_max` are mutually exclusive.
+must return a definitive `GOOD` verdict), `min_tls_version` (minimum
+negotiated TLS version) and `check_legacy_tls` (the server must refuse TLS 1.0
+and TLS 1.1, probed with extra handshakes). `cab_forum` and `not_after_max` are
+mutually exclusive.
 A `profile` (`lenient`, `standard` or `strict`) applies a named bundle of these
 checks in one line; any explicit check above overrides it.
 
@@ -122,18 +125,26 @@ problems were detected).
 
 ### Watching a local certificate file
 
-A target may set `file:` instead of `host:` to watch a local certificate (PEM
-or DER) rather than a live endpoint — e.g. a certificate rotated onto disk by
-certbot/ACME before it is deployed, or one on a shared filesystem:
+A target may set `file:` instead of `host:` to watch a local certificate (PEM,
+DER or a PKCS#12 `.p12`/`.pfx` bundle) rather than a live endpoint — e.g. a
+certificate rotated onto disk by certbot/ACME before it is deployed, or one on
+a shared filesystem:
 
 ```yaml
 targets:
   - file: /etc/ssl/certs/vendored-leaf.pem
     label: "Vendored leaf"
+  - file: /etc/ssl/private/server.p12
+    password_env: P12_PASSWORD # passphrase from the environment or .env
 ```
 
+`password_env` names the variable holding the PKCS#12 passphrase (not the
+passphrase itself); it may be set in the environment or in the `.env` secrets
+file, and the value never appears on certinspect's command line.
+
 A file target has no live handshake, so `port`, `starttls`,
-`min_tls_version` and `require_revocation_check` don't apply to it and are
+`min_tls_version`, `require_revocation_check`, `check_legacy_tls` and
+`ip_version` don't apply to it and are
 rejected at config load; every other setting (`verify`, `cafile`/`capath`,
 `days`, the policy checks, `expect`, ...) works exactly as it does for a host.
 
@@ -242,7 +253,8 @@ transient errors from turning into false alerts (typically a false
   DNS), so a blip is simply retried and never recorded as a bad reading. This is
   the cleaner fix — it adds **no delay** to genuine alerts. `connect_timeout`
   and `read_timeout` optionally split the single `timeout` (fail fast on a dead
-  host, still allow a slow handshake). These need certinspect >= 1.11.
+  host, still allow a slow handshake). `ip_version: 4` (or `6`) pins the
+  connection to one IP family, e.g. when IPv6 is advertised but not routed.
 - **`failure_threshold`** (top-level, default `1`): a broader safety net — a
   problem must persist this many consecutive cycles before it alerts. It dampens
   _any_ flapping problem, but delays a genuine alert by up to one cycle, so

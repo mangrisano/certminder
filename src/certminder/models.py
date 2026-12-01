@@ -82,8 +82,9 @@ class Target:
 
     Exactly one of ``host`` or ``file`` must be set. A file target has no live
     handshake, so the host-only fields (``port``, ``starttls``,
-    ``min_tls_version``, ``require_revocation_check``) do not apply to it;
-    config validation rejects setting them together (see ``config.py``).
+    ``min_tls_version``, ``require_revocation_check``, ``check_legacy_tls``,
+    ``ip_version``) do not apply to it, and ``password_env`` applies only to
+    it; config validation rejects the wrong combinations (see ``config.py``).
     """
 
     host: str | None = None
@@ -105,6 +106,9 @@ class Target:
     require_must_staple: bool = False
     require_revocation_check: bool = False
     min_tls_version: str | None = None
+    check_legacy_tls: bool = False
+    ip_version: int | None = None
+    password_env: str | None = None
     profile: str | None = None
     expect: tuple[str, ...] = ()
     label: str | None = None

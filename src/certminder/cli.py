@@ -59,6 +59,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_check.add_argument("host", nargs="?", help="omit when using --file")
     p_check.add_argument("--file", help="inspect a local certificate instead of a host")
+    p_check.add_argument(
+        "--password-env",
+        metavar="VAR",
+        help="environment variable holding the passphrase of a PKCS#12 --file",
+    )
     p_check.add_argument("--port", type=int, default=443)
     p_check.add_argument("--no-verify", action="store_true")
     p_check.add_argument("--starttls")
@@ -71,8 +76,15 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if bool(args.host) == bool(args.file):
         print("certminder: check needs exactly one of HOST or --file", file=sys.stderr)
         return 2
+    if args.password_env and not args.file:
+        print("certminder: --password-env applies to --file only", file=sys.stderr)
+        return 2
     if args.file:
-        target = Target(file=args.file, verify=not args.no_verify)
+        target = Target(
+            file=args.file,
+            verify=not args.no_verify,
+            password_env=args.password_env,
+        )
     else:
         target = Target(
             host=args.host,

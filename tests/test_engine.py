@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import subprocess
 
+import pytest
+
 from certminder.engine import build_command, check_target, subprocess_timeout
 from certminder.models import Target
 
@@ -75,6 +77,32 @@ def test_build_command_omits_new_policy_flags_by_default():
     assert "--require-must-staple" not in cmd
     assert "--require-revocation-check" not in cmd
     assert "--min-tls-version" not in cmd
+    assert "--check-legacy-tls" not in cmd
+    assert "--ipv4" not in cmd and "--ipv6" not in cmd
+
+
+def test_build_command_includes_legacy_tls_check():
+    cmd = build_command(
+        "certinspect", Target(host="example.com", check_legacy_tls=True)
+    )
+    assert "--check-legacy-tls" in cmd
+
+
+@pytest.mark.parametrize("version", [4, 6])
+def test_build_command_includes_ip_version(version):
+    cmd = build_command("certinspect", Target(host="example.com", ip_version=version))
+    assert f"--ipv{version}" in cmd
+
+
+def test_build_command_file_target_passes_password_env():
+    target = Target(file="/etc/certs/bundle.p12", password_env="P12_PASSWORD")
+    cmd = build_command("certinspect", target)
+    assert cmd[cmd.index("--password-env") + 1] == "P12_PASSWORD"
+
+
+def test_build_command_host_target_omits_password_env():
+    cmd = build_command("certinspect", Target(host="example.com", password_env="P"))
+    assert "--password-env" not in cmd
 
 
 def test_build_command_includes_profile():
@@ -123,12 +151,16 @@ def test_build_command_file_target_omits_host_only_flags():
         starttls="smtp",
         min_tls_version="TLSv1.2",
         require_revocation_check=True,
+        check_legacy_tls=True,
+        ip_version=6,
     )
     cmd = build_command("certinspect", target)
     assert "--port" not in cmd
     assert "--starttls" not in cmd
     assert "--min-tls-version" not in cmd
     assert "--require-revocation-check" not in cmd
+    assert "--check-legacy-tls" not in cmd
+    assert "--ipv6" not in cmd
     # Still-applicable flags are kept.
     assert "--verify" in cmd
     assert "--cafile" in cmd and "/etc/ssl/internal-ca.pem" in cmd
@@ -261,6 +293,12 @@ def test_subprocess_timeout_without_verification():
 
 def test_subprocess_timeout_file_target():
     assert subprocess_timeout(Target(file="/tmp/leaf.pem")) == 35.0
+
+
+def test_subprocess_timeout_adds_the_legacy_tls_probes():
+    target = Target(host="example.com", check_legacy_tls=True)
+    # 230 (verified default) + 2 probes x (5 + 5)
+    assert subprocess_timeout(target) == 250.0
 
 
 def test_check_passes_the_budget_to_subprocess(monkeypatch):

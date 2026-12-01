@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `check_legacy_tls: true` on a host target fails with `POLICY_VIOLATION` when
+  the server still accepts TLS 1.0 or TLS 1.1 (certinspect
+  `--check-legacy-tls`). The extra probes are added to the check's time budget.
+- `ip_version: 4` or `6` pins a host target to one IP family (certinspect
+  `--ipv4`/`--ipv6`).
+- File targets accept PKCS#12 bundles (`.p12`/`.pfx`). `password_env` names the
+  environment variable holding the passphrase; it may come from the real
+  environment or the `.env` secrets file, and is passed to certinspect through
+  its environment, never on the command line. `certminder check --file` takes
+  `--password-env` too.
+
+### Changed
+
+- Requires certinspect 2.7.0 or later, whose revocation check tries every OCSP
+  responder, accepts RSA-PSS and DSA signatures and detects cross-signing
+  cycles.
+
 ### Fixed
 
 - Target values that certinspect rejects are caught at config load instead of

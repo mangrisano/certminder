@@ -6,7 +6,8 @@ authoritative status. The exit-code contract is:
 
     0 VALID            3 EXPIRING          4 CRITICAL / EXPIRED / NOT YET VALID
     5 HOSTNAME mismatch  6 chain untrusted or REVOKED   7 pin mismatch
-    9 policy violation (validity cap, key size, SCT, Must-Staple, TLS version)
+    9 policy violation (validity cap, key size, SCT, Must-Staple, TLS version,
+      legacy TLS 1.0/1.1 accepted)
     1 runtime error (e.g. unreachable)   2 usage error
 """
 
@@ -26,6 +27,8 @@ _ANALYSED_CODES = {0, 3, 4, 5, 6, 7, 9}
 # case is three of them (OCSP, the CRL fallback, a fetched issuer); further
 # OCSP/CRL URLs are only tried after one fails, typically within `timeout`.
 _REVOCATION_FETCH_BUDGET = 3 * 60.0
+# --check-legacy-tls probes TLS 1.0 and TLS 1.1, one handshake each, no retries.
+_LEGACY_TLS_PROBES = 2
 # Process start-up, DNS resolution and the retry back-off.
 _PROCESS_SLACK = 30.0
 
@@ -36,8 +39,9 @@ def subprocess_timeout(target: Target) -> float:
     A verified host check is one TLS handshake, plus an unverified one only
     when verification fails, so two in the worst case; each is retried up to
     ``retries`` times and bounded by the connect and read timeouts.
-    Verification adds the revocation downloads. Killing certinspect any
-    earlier would turn a slow but healthy endpoint into a false UNREACHABLE.
+    Verification adds the revocation downloads, ``check_legacy_tls`` its
+    probes. Killing certinspect any earlier would turn a slow but healthy
+    endpoint into a false UNREACHABLE.
     """
     if target.file is not None:
         return float(target.timeout) + _PROCESS_SLACK
@@ -49,14 +53,22 @@ def subprocess_timeout(target: Target) -> float:
     budget = handshakes * (target.retries + 1) * (connect + read)
     if target.verify:
         budget += _REVOCATION_FETCH_BUDGET
+    if target.check_legacy_tls:
+        budget += _LEGACY_TLS_PROBES * (connect + read)
     return budget + _PROCESS_SLACK
 
 
 def _target_args(is_file: bool, target: Target) -> list[str]:
     """The positional/identifying args: what to inspect and how to reach it."""
     if is_file:
-        return ["--file", target.display_host]
-    return [target.display_host, "--port", str(target.port)]
+        args = ["--file", target.display_host]
+        if target.password_env:
+            args += ["--password-env", target.password_env]
+        return args
+    args = [target.display_host, "--port", str(target.port)]
+    if target.ip_version is not None:
+        args.append(f"--ipv{target.ip_version}")
+    return args
 
 
 def _output_args(target: Target) -> list[str]:
@@ -119,6 +131,8 @@ def _policy_args(is_file: bool, target: Target) -> list[str]:
         args.append("--require-revocation-check")
     if not is_file and target.min_tls_version:
         args += ["--min-tls-version", target.min_tls_version]
+    if not is_file and target.check_legacy_tls:
+        args.append("--check-legacy-tls")
     # A named policy profile bundles several of the checks above; certinspect
     # lets any explicit flag override it, so passing both is safe.
     if target.profile:
@@ -131,9 +145,11 @@ def build_command(bin_path: str, target: Target) -> list[str]:
 
     A file target (``target.file`` set) has no live handshake, so the
     host-only flags (``--port``, ``--starttls``, ``--min-tls-version``,
-    ``--require-revocation-check``) are omitted even if set on the target —
-    config validation is expected to reject that combination earlier, but the
-    builder stays defensive since certinspect itself would exit 2 on it.
+    ``--require-revocation-check``, ``--check-legacy-tls``, ``--ipv4``/
+    ``--ipv6``) are omitted even if set on the target, and ``--password-env``
+    is passed for files only. Config validation is expected to reject those
+    combinations earlier, but the builder stays defensive since certinspect
+    itself would exit 2 on them.
     """
     is_file = target.file is not None
     return [
