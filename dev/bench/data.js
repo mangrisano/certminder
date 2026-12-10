@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796132261987,
+  "lastUpdate": 1796910066684,
   "repoUrl": "https://github.com/mangrisano/certminder",
   "entries": {
     "certminder benchmarks": [
@@ -722,6 +722,58 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0001021715875142583",
             "extra": "mean: 6.439434915490569 msec\nrounds: 142"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "michele.angrisano@gmail.com",
+            "name": "Michele Angrisano",
+            "username": "mangrisano"
+          },
+          "committer": {
+            "email": "michele.angrisano@gmail.com",
+            "name": "Michele Angrisano",
+            "username": "mangrisano"
+          },
+          "distinct": true,
+          "id": "a789269d5034c68b4ab575b6176cf8dd53509e2f",
+          "message": "chore(release): 2.7.0\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>",
+          "timestamp": "2026-12-10T14:40:39+01:00",
+          "tree_id": "163f8fb4384b44974c69323185ad8991d52a9cbf",
+          "url": "https://github.com/mangrisano/certminder/commit/a789269d5034c68b4ab575b6176cf8dd53509e2f"
+        },
+        "date": 1796910066225,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "benchmarks/bench_perf.py::test_detect_problems",
+            "value": 14774.834874433272,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000849610783365911",
+            "extra": "mean: 67.6826515151397 usec\nrounds: 66"
+          },
+          {
+            "name": "benchmarks/bench_perf.py::test_detect_problems_batch",
+            "value": 153.3077685193058,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000356827328206874",
+            "extra": "mean: 6.522826662068803 msec\nrounds: 145"
+          },
+          {
+            "name": "benchmarks/bench_perf.py::test_fleet_cycle_100_targets",
+            "value": 124.51520485169183,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010530322335067582",
+            "extra": "mean: 8.031147691489442 msec\nrounds: 94"
+          },
+          {
+            "name": "benchmarks/bench_perf.py::test_fleet_cycle_500_targets",
+            "value": 34.78389937042668,
+            "unit": "iter/sec",
+            "range": "stddev: 0.001687091102314674",
+            "extra": "mean: 28.748933216216738 msec\nrounds: 37"
           }
         ]
       }
