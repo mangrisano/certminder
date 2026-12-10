@@ -95,3 +95,20 @@ def test_write_prometheus_atomic(tmp_path):
     assert "certminder_certificate_expiry_days{" in content
     # No leftover temp files.
     assert list(path.parent.glob("*.tmp")) == []
+
+
+def test_render_chain_min_expiry_days_and_cycle_health():
+    res = _result("VALID", days_to_expire=42)
+    res.chain_min_expiry_days = 120
+    text = render([res], now=1000.0, duration=1.25, delivered=False)
+    assert "certminder_chain_min_expiry_days{" in text
+    assert "} 120" in text
+    assert "certminder_cycle_duration_seconds 1.250" in text
+    assert "certminder_cycle_delivery_ok 0" in text
+
+
+def test_render_omits_optional_metrics_when_absent():
+    text = render([_result("VALID", days_to_expire=42)], now=1000.0)
+    assert "certminder_chain_min_expiry_days" not in text
+    assert "certminder_cycle_duration_seconds" not in text
+    assert "certminder_cycle_delivery_ok" not in text

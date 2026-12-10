@@ -419,6 +419,119 @@ def test_bare_var_reads_from_environment(tmp_path, monkeypatch):
     assert cfg.notifiers[0].options["password"] == "s3cret"
 
 
+def test_alpn_and_crl_files_parse(tmp_path):
+    cfg = load_config(
+        _write(
+            tmp_path,
+            """
+            targets:
+              - host: example.com
+                alpn: [h2, http/1.1]
+                crl_files: [/etc/pki/root.crl, /etc/pki/inter.crl]
+            """,
+        )
+    )
+    t = cfg.targets[0]
+    assert t.alpn == ("h2", "http/1.1")
+    assert t.crl_files == ("/etc/pki/root.crl", "/etc/pki/inter.crl")
+
+
+def test_alpn_rejected_on_file_target(tmp_path):
+    path = _write(
+        tmp_path,
+        """
+        targets:
+          - file: /etc/certs/leaf.pem
+            alpn: [h2]
+        """,
+    )
+    with pytest.raises(ConfigError, match="alpn"):
+        load_config(path)
+
+
+def test_crl_files_rejected_with_verify_false(tmp_path):
+    path = _write(
+        tmp_path,
+        """
+        targets:
+          - host: example.com
+            verify: false
+            crl_files: [/etc/pki/root.crl]
+        """,
+    )
+    with pytest.raises(ConfigError, match="crl_files"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "alpn: h2",
+        "alpn: ['']",
+        "crl_files: /etc/pki/a.crl",
+        "crl_files: ['  ']",
+    ],
+)
+def test_invalid_alpn_or_crl_files_rejected(tmp_path, snippet):
+    path = _write(
+        tmp_path,
+        f"targets:\n  - host: example.com\n    {snippet}\n",
+    )
+    with pytest.raises(ConfigError, match="list of non-empty strings"):
+        load_config(path)
+
+
+def test_jitter_parses_and_rejects_negative(tmp_path):
+    cfg = load_config(_write(tmp_path, "jitter: 5m\ntargets:\n  - host: example.com\n"))
+    assert cfg.jitter == 300
+    with pytest.raises(ConfigError, match="jitter"):
+        load_config(_write(tmp_path, "jitter: -1\ntargets:\n  - host: example.com\n"))
+
+
+def test_pin_sha256_and_log_format_and_silences(tmp_path):
+    cfg = load_config(
+        _write(
+            tmp_path,
+            """
+            log_format: json
+            silences:
+              - target: "*.staging.example.com:*"
+                until: "2026-12-31T23:59:59Z"
+                kinds: [expired, unreachable]
+                reason: planned cutover
+            targets:
+              - host: example.com
+                pin_sha256: AA:BB:CC
+            """,
+        )
+    )
+    assert cfg.log_format == "json"
+    assert cfg.targets[0].pin_sha256 == "AA:BB:CC"
+    assert len(cfg.silences) == 1
+    assert cfg.silences[0].kinds == ("expired", "unreachable")
+    assert cfg.silences[0].reason == "planned cutover"
+
+
+def test_silence_rejects_naive_timestamp_and_bad_log_format(tmp_path):
+    with pytest.raises(ConfigError, match="timezone"):
+        load_config(
+            _write(
+                tmp_path,
+                """
+                silences:
+                  - target: "example.com:443"
+                    until: "2026-12-31T23:59:59"
+                targets:
+                  - host: example.com
+                """,
+            )
+        )
+    with pytest.raises(ConfigError, match="log_format"):
+        load_config(
+            _write(tmp_path, "log_format: xml\ntargets:\n  - host: example.com\n")
+        )
+
+
 def test_missing_variable_is_error(tmp_path, monkeypatch):
     monkeypatch.delenv("NO_SUCH_SECRET", raising=False)
     path = _write(

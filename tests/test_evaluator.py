@@ -377,3 +377,54 @@ def test_expect_all_present_problems_stays_silent():
     )
     events, _ = evaluate(result, TargetState(fingerprint="AA:BB"))
     assert events == []
+
+
+def test_pin_mismatch_alerts_and_recovers():
+    from certminder.models import Target
+
+    t = Target(host="example.com", port=443, pin_sha256="AA:BB")
+    bad = make_result(t, "PIN_MISMATCH", fingerprint="CC:DD", raw={"status": "VALID"})
+    events, state = evaluate(bad, TargetState())
+    assert [e.kind for e in events] == [EventKind.PIN_MISMATCH]
+    assert events[0].details["expected"] == "AA:BB"
+
+    good = make_result(t, "VALID", fingerprint="AA:BB", raw={"status": "VALID"})
+    events, state = evaluate(good, state)
+    assert any(
+        e.kind == EventKind.RECOVERED and e.details.get("resolved") == "pin_mismatch"
+        for e in events
+    )
+
+
+def test_time_bounded_silence_suppresses_until_expiry():
+    from certminder.models import Silence, Target
+
+    t = Target(host="api.staging.example.com", port=443)
+    bad = make_result(t, "EXPIRED", days_to_expire=-1, raw={"status": "EXPIRED"})
+    silence = Silence(
+        target="*.staging.example.com:*",
+        until=2000.0,
+        kinds=("expired",),
+        reason="planned renewal",
+    )
+    # Before expiry: silenced.
+    events, state = evaluate(bad, TargetState(), now=1500.0, silences=[silence])
+    assert events == []
+    # At/after expiry: alerts fire normally.
+    events, _ = evaluate(bad, state, now=2000.0, silences=[silence])
+    assert [e.kind for e in events] == [EventKind.EXPIRED]
+
+
+def test_clock_rollback_clamps_notified_at():
+    from certminder.models import Target
+
+    t = Target(host="example.com", port=443)
+    bad = make_result(t, "EXPIRED", days_to_expire=-1, raw={"status": "EXPIRED"})
+    _, state = evaluate(bad, TargetState(), now=5000.0, renotify_after=600)
+    # Wall clock jumps backwards to 1000.0: stored timestamp is clamped to 1000.0
+    # so renotify fires 600s later at 1600.0 instead of waiting until 5600.0.
+    events, state = evaluate(bad, state, now=1000.0, renotify_after=600)
+    assert events == []
+    assert state.notified_at[f"{t.name}|expired"] == 1000.0
+    events, _ = evaluate(bad, state, now=1600.0, renotify_after=600)
+    assert [e.kind for e in events] == [EventKind.EXPIRED]

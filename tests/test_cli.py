@@ -171,3 +171,136 @@ def test_once_rejects_an_invalid_notifier_cleanly(tmp_path, capsys, monkeypatch)
     )
     assert main(["once", "-c", str(config)]) == 2
     assert "clear text" in capsys.readouterr().err
+
+
+def test_validate_accepts_valid_config_without_running_checks(
+    tmp_path, capsys, monkeypatch
+):
+    def unexpected(*a, **k):
+        raise AssertionError("validate must not run certinspect")
+
+    monkeypatch.setattr(subprocess, "run", unexpected)
+    config = tmp_path / "certminder.yml"
+    config.write_text(
+        "targets:\n"
+        "  - host: example.com\n"
+        "notifiers:\n"
+        "  - type: console\n"
+        f"state_file: {tmp_path / 'state.json'}\n"
+    )
+    assert main(["validate", "-c", str(config)]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "Configuration valid: 1 target(s), 0 discover source(s), 1 notifier(s)." in out
+    )
+
+
+def test_validate_rejects_bad_notifier(tmp_path, capsys):
+    config = tmp_path / "certminder.yml"
+    config.write_text("targets:\n  - host: example.com\nnotifiers:\n  - type: bogus\n")
+    assert main(["validate", "-c", str(config)]) == 2
+    assert "invalid notifier" in capsys.readouterr().err
+
+
+def test_test_notify_delivers_even_with_min_severity_filter(tmp_path, capsys):
+    config = tmp_path / "certminder.yml"
+    config.write_text(
+        "targets:\n"
+        "  - host: example.com\n"
+        "notifiers:\n"
+        "  - type: console\n"
+        "    min_severity: critical\n"
+    )
+    assert main(["test-notify", "-c", str(config)]) == 0
+    out = capsys.readouterr().out
+    assert "[TEST]" in out
+    assert "notifier #1 (console): ok" in out
+
+
+def test_test_notify_unknown_filter_type_returns_2(tmp_path, capsys):
+    config = tmp_path / "certminder.yml"
+    config.write_text(
+        "targets:\n  - host: example.com\nnotifiers:\n  - type: console\n"
+    )
+    assert main(["test-notify", "-c", str(config), "--notifier", "slack"]) == 2
+    assert "no configured notifier" in capsys.readouterr().err
+
+
+def test_check_forwards_alpn_and_crl_files(monkeypatch, capsys):
+    seen = {}
+
+    def runner(cmd, **kwargs):
+        seen["cmd"] = cmd
+        info = [{"days_to_expire": 42, "alpn": "h2"}]
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(info), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", runner)
+    code = main(
+        [
+            "check",
+            "example.com",
+            "--alpn",
+            "h2,http/1.1",
+            "--crl-file",
+            "/etc/pki/ca.crl",
+            "--crl-file",
+            "/etc/pki/inter.crl",
+        ]
+    )
+    assert code == 0
+    assert seen["cmd"][seen["cmd"].index("--alpn") + 1] == "h2,http/1.1"
+    crl_indices = [i for i, a in enumerate(seen["cmd"]) if a == "--crl-file"]
+    assert [seen["cmd"][i + 1] for i in crl_indices] == [
+        "/etc/pki/ca.crl",
+        "/etc/pki/inter.crl",
+    ]
+    assert "alpn=h2" in capsys.readouterr().out
+
+
+def test_check_rejects_alpn_on_file_and_crl_file_with_no_verify(capsys):
+    assert main(["check", "--file", "/etc/certs/a.pem", "--alpn", "h2"]) == 2
+    assert "--alpn" in capsys.readouterr().err
+
+    assert main(["check", "example.com", "--no-verify", "--crl-file", "/a.crl"]) == 2
+    assert "--crl-file" in capsys.readouterr().err
+
+
+def test_check_json_and_pin(monkeypatch, capsys):
+    seen = {}
+
+    def runner(cmd, **kwargs):
+        seen["cmd"] = cmd
+        info = [{"days_to_expire": 42, "fingerprint_sha256": "AA:BB", "alpn": "h2"}]
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(info), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", runner)
+    assert main(["check", "example.com", "--pin", "AA:BB", "--json"]) == 0
+    assert seen["cmd"][seen["cmd"].index("--pin") + 1] == "AA:BB"
+    data = json.loads(capsys.readouterr().out)
+    assert data["status"] == "VALID"
+    assert data["alpn"] == "h2"
+    assert data["fingerprint"] == "AA:BB"
+
+
+def test_init_scaffolds_valid_config_and_refuses_overwrite(tmp_path, capsys):
+    dest = tmp_path / "certminder.yml"
+    assert main(["init", str(dest)]) == 0
+    assert dest.is_file()
+    assert main(["validate", "-c", str(dest)]) == 0
+    # Refuses overwrite without --force.
+    assert main(["init", str(dest)]) == 2
+    assert "already exists" in capsys.readouterr().err
+    # Overwrites with --force.
+    assert main(["init", str(dest), "--force"]) == 0
+
+
+def test_default_config_discovery_via_env_and_cwd(tmp_path, monkeypatch, capsys):
+    cfg = tmp_path / "certminder.yml"
+    assert main(["init", str(cfg)]) == 0
+    monkeypatch.setenv("CERTMINDER_CONFIG", str(cfg))
+    assert main(["validate"]) == 0
+    assert "Configuration valid" in capsys.readouterr().out
+
+    monkeypatch.delenv("CERTMINDER_CONFIG")
+    monkeypatch.chdir(tmp_path)
+    assert main(["validate"]) == 0

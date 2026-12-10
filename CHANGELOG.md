@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `certminder validate -c FILE` validates the YAML configuration and all
+  configured notifiers without making network calls, writing state, or sending
+  alerts.
+- `certminder test-notify -c FILE [--notifier TYPE]` sends a synthetic `[TEST]`
+  notification to configured sinks (unwrapping severity/kind filters so actual
+  transport delivery is verified).
+- Upstream `certinspect` v2.8–v2.9 support:
+  - `alpn` on host targets (and `certminder check --alpn`) forwards `--alpn`
+    and surfaces the negotiated protocol in `CheckResult`, `once --json`, and
+    `check` output.
+  - `crl_files` on targets (and repeatable `certminder check --crl-file`)
+    forwards `--crl-file` for offline/air-gapped CRL revocation checks.
+  - `chain_min_expiry_days` from `certinspect` is captured on `CheckResult`,
+    included in `once --json`, and exported as
+    `certminder_chain_min_expiry_days` in Prometheus textfile output.
+  - Verified STARTTLS forwarding for `postgres`, `ldap`, and `mysql` alongside
+    `smtp`, `imap`, `pop3`, and `ftp`.
+- Prometheus cycle-health gauges: `certminder_cycle_duration_seconds` and
+  `certminder_cycle_delivery_ok` (`1` when all notifiers succeeded, `0` if any
+  failed).
+- `jitter` top-level duration option to spread daemon sleep intervals and avoid
+  synchronized bursts across instances.
+- `SIGHUP` config reload in `certminder run`: reloads and validates config and
+  notifiers on demand, retaining the previous valid configuration on error.
+- Advisory file locking (`state_lock`) around state load/evaluate/deliver/save
+  in `run_once` so overlapping cron invocations serialize cleanly instead of
+  clobbering state or sending duplicate alerts.
+- Explicit pin enforcement (`pin_sha256` on targets and `certminder check --pin`)
+  emitting `PIN_MISMATCH` (`EventKind.PIN_MISMATCH`) and `RECOVERED`.
+- Time-bounded maintenance `silences:` in configuration (target glob,
+  timezone-aware ISO-8601 `until`, optional `kinds` and `reason`).
+- Structured daemon logging via `log_format: json` or `certminder run --log-format json`.
+- `certminder init` to scaffold a minimal starter config, `certminder check --json`,
+  and default config discovery (`$CERTMINDER_CONFIG` / `./certminder.yml`).
+- Multi-arch GHCR container workflow (`.github/workflows/docker.yml`,
+  `linux/amd64` + `linux/arm64`, provenance + SBOM), container `HEALTHCHECK`,
+  hardened `docker-compose.yml`, Grafana dashboard
+  (`deploy/grafana/certminder-dashboard.json`), and end-to-end fleet benchmarks
+  (100 / 500 targets) in `benchmarks/bench_perf.py`.
+
+### Security
+
+- `WebhookNotifier` now blocks loopback/private/link-local destinations (both
+  statically and after DNS resolution) and refuses HTTP redirects by default;
+  opt in explicitly with `allow_private_urls: true` or `follow_redirects: true`.
+
+### Fixed
+
+- Added missing `python-dotenv>=1.0.0` dependency to `requirements.txt` to
+  match `pyproject.toml`.
+- Strict type/range validation in `TargetState.from_dict` so corrupt state
+  entries are skipped cleanly instead of failing later in evaluation.
+- Clamped `notified_at` on backward wall-clock jumps in `evaluator.py` so NTP
+  steps cannot suppress renotifications indefinitely.
+
 ## [2.6.0] - 2026-12-01
 
 ### Added

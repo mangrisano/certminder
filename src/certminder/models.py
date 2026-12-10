@@ -68,6 +68,7 @@ class EventKind(StrEnum):
     REVOKED = "revoked"
     CHAIN_UNTRUSTED = "chain_untrusted"
     HOSTNAME_MISMATCH = "hostname_mismatch"
+    PIN_MISMATCH = "pin_mismatch"
     POLICY_VIOLATION = "policy_violation"
     WEAK_CRYPTO = "weak_crypto"
     CHAIN_EXPIRING = "chain_expiring"
@@ -98,8 +99,11 @@ class Target:
     read_timeout: float | None = None
     retries: int = 0
     starttls: str | None = None
+    alpn: tuple[str, ...] = ()
     cafile: str | None = None
     capath: str | None = None
+    crl_files: tuple[str, ...] = ()
+    pin_sha256: str | None = None
     not_after_max: int | None = None
     cab_forum: bool = False
     require_sct: bool = False
@@ -134,6 +138,16 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Silence:
+    """A time-bounded maintenance silence suppressing matching problem alerts."""
+
+    target: str
+    until: float
+    kinds: tuple[str, ...] = ()
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class DiscoverSource:
     """A domain to expand into host targets via certinspect's CT-log discovery.
 
@@ -157,10 +171,12 @@ class CheckResult:
     status: Status
     exit_code: int
     days_to_expire: int | None = None
+    chain_min_expiry_days: int | None = None
     fingerprint: str | None = None
     revocation: str | None = None
     chain_trusted: bool | None = None
     hostname_match: bool | None = None
+    alpn: str | None = None
     error: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 

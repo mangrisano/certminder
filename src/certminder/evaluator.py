@@ -10,8 +10,9 @@ single ``RECOVERED`` event is emitted per problem that clears.
 
 from __future__ import annotations
 
+import fnmatch
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from certminder.models import (
@@ -19,6 +20,8 @@ from certminder.models import (
     Event,
     EventKind,
     Severity,
+    Silence,
+    Status,
     alert_key,
     alert_kind,
 )
@@ -126,6 +129,19 @@ def _hostname_mismatch(result: CheckResult) -> Event | None:
     )
 
 
+def _pin_mismatch(result: CheckResult) -> Event | None:
+    if result.status != Status.PIN_MISMATCH:
+        return None
+    return _problem(
+        result,
+        EventKind.PIN_MISMATCH,
+        Severity.CRITICAL,
+        "certificate fingerprint does not match the configured pin",
+        expected=result.target.pin_sha256,
+        actual=result.fingerprint,
+    )
+
+
 def _policy_violation(result: CheckResult) -> Event | None:
     violations = result.raw.get("policy_violations") or []
     if not violations:
@@ -175,6 +191,7 @@ DETECTORS: tuple[Callable[[CheckResult], Event | None], ...] = (
     _chain_untrusted,
     _revoked,
     _hostname_mismatch,
+    _pin_mismatch,
     _policy_violation,
     _weak_crypto,
     _chain_expiring,
@@ -201,6 +218,7 @@ _RESOLVED_MESSAGE: dict[str, str] = {
     EventKind.CHAIN_UNTRUSTED.value: "certificate chain is trusted again",
     EventKind.REVOKED.value: "certificate is no longer reported as revoked",
     EventKind.HOSTNAME_MISMATCH.value: "certificate matches the hostname again",
+    EventKind.PIN_MISMATCH.value: "certificate matches the pinned fingerprint again",
     EventKind.POLICY_VIOLATION.value: "certificate now satisfies the policy",
     EventKind.WEAK_CRYPTO.value: "weak-cryptography warning cleared",
     EventKind.CHAIN_EXPIRING.value: "chain-expiry warning cleared",
@@ -247,6 +265,7 @@ class _Cycle:
     now: float
     renotify_after: int | None
     failure_threshold: int
+    silences: tuple[Silence, ...] = ()
 
     @property
     def name(self) -> str:
@@ -255,6 +274,19 @@ class _Cycle:
     @property
     def expected(self) -> set[str]:
         return set(self.result.target.expect or ())
+
+    def is_silenced(self, kind_value: str) -> bool:
+        """True if ``kind_value`` is suppressed by ``expect`` or an active silence."""
+        if kind_value in self.expected:
+            return True
+        for silence in self.silences:
+            if self.now >= silence.until:
+                continue
+            if not fnmatch.fnmatchcase(self.name, silence.target):
+                continue
+            if not silence.kinds or kind_value in silence.kinds:
+                return True
+        return False
 
     @property
     def active(self) -> set[str]:
@@ -275,7 +307,10 @@ class _Cycle:
         return _confirm(key, self.active, self.previous.pending, self.failure_threshold)
 
     def last_notified(self, key: str) -> float:
-        return self.previous.notified_at.get(key, self.now)
+        # Clamp to ``now`` so a backward wall-clock jump (NTP step) never leaves
+        # a future timestamp that suppresses renotifications indefinitely.
+        last = self.previous.notified_at.get(key, self.now)
+        return min(last, self.now)
 
 
 def _unreachable_result(cycle: _Cycle) -> tuple[list[Event], TargetState]:
@@ -296,7 +331,7 @@ def _unreachable_result(cycle: _Cycle) -> tuple[list[Event], TargetState]:
             status=result.status,
             pending={key: count},
         )
-    if EventKind.UNREACHABLE.value not in cycle.expected and cycle.due(key):
+    if not cycle.is_silenced(EventKind.UNREACHABLE.value) and cycle.due(key):
         events.append(
             Event(
                 target_name=name,
@@ -324,6 +359,7 @@ def evaluate(
     now: float | None = None,
     renotify_after: int | None = None,
     failure_threshold: int = 1,
+    silences: Sequence[Silence] = (),
 ) -> tuple[list[Event], TargetState]:
     """Compare ``result`` against ``previous`` and return (events, new_state).
 
@@ -334,10 +370,13 @@ def evaluate(
     problem is re-emitted once that long has elapsed since it was last notified,
     so a persistent fault does not stay silent forever. With
     ``failure_threshold`` > 1 a problem must be detected that many consecutive
-    cycles before it alerts, so a one-cycle blip is dampened.
+    cycles before it alerts, so a one-cycle blip is dampened. Active
+    ``silences`` suppress matching problems until their expiry timestamp.
     """
     now = time.time() if now is None else now
-    cycle = _Cycle(result, previous, now, renotify_after, failure_threshold)
+    cycle = _Cycle(
+        result, previous, now, renotify_after, failure_threshold, tuple(silences)
+    )
 
     # Unreachable: no per-problem evaluation is possible this cycle.
     if not result.reachable:
@@ -345,7 +384,6 @@ def evaluate(
 
     events: list[Event] = []
     name = cycle.name
-    expected = cycle.expected
     active = cycle.active
 
     # Fingerprint change: report every rotation (transient, not tracked).
@@ -365,7 +403,9 @@ def evaluate(
         )
 
     problems = [
-        event for event in detect_problems(result) if event.kind.value not in expected
+        event
+        for event in detect_problems(result)
+        if not cycle.is_silenced(event.kind.value)
     ]
     by_key = {event.key(): event for event in problems}
 

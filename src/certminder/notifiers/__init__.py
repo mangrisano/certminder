@@ -91,4 +91,11 @@ def build_notifier(kind: str, options: dict) -> Notifier:
     return notifier
 
 
-__all__ = ["Notifier", "REGISTRY", "build_notifier"]
+def unwrap_notifier(notifier: Notifier) -> Notifier:
+    """Return the underlying sink beneath any severity/kind filter wrappers."""
+    while isinstance(notifier, (_MinSeverityNotifier, _KindFilterNotifier)):
+        notifier = notifier._inner
+    return notifier
+
+
+__all__ = ["Notifier", "REGISTRY", "build_notifier", "unwrap_notifier"]

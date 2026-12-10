@@ -241,3 +241,83 @@ def test_safe_run_once_logs_and_survives_a_failed_cycle(capsys):
     err = capsys.readouterr().err
     assert "cycle failed" in err
     assert "RuntimeError: unexpected" in err
+
+
+def test_sleep_duration_respects_jitter(tmp_path):
+    from certminder.scheduler import _sleep_duration
+
+    cfg = Config(
+        targets=[Target(host="example.com")],
+        notifiers=[],
+        interval=60,
+        jitter=10,
+        state_file=tmp_path / "state.json",
+    )
+    for _ in range(20):
+        delay = _sleep_duration(cfg)
+        assert 60.0 <= delay <= 70.0
+
+
+def test_try_reload_updates_or_retains_on_error(tmp_path, capsys):
+    from certminder.scheduler import _try_reload
+
+    cfg_path = tmp_path / "certminder.yml"
+    cfg_path.write_text("interval: 1h\ntargets:\n  - host: a.example.com\n")
+    old_cfg = Config(
+        targets=[Target(host="old.example.com")],
+        notifiers=[],
+        state_file=tmp_path / "state.json",
+    )
+    new_cfg, new_notifiers = _try_reload(cfg_path, old_cfg, [])
+    assert [t.host for t in new_cfg.targets] == ["a.example.com"]
+    assert len(new_notifiers) == 1
+    assert "reloaded configuration" in capsys.readouterr().err
+
+    # Broken reload keeps the previous valid config and notifiers.
+    cfg_path.write_text("targets: []\n")
+    kept_cfg, kept_notifiers = _try_reload(cfg_path, new_cfg, new_notifiers)
+    assert kept_cfg is new_cfg
+    assert kept_notifiers is new_notifiers
+    assert "reload failed" in capsys.readouterr().err
+
+
+def test_run_once_writes_cycle_health_prometheus_metrics(tmp_path):
+    prom = tmp_path / "certminder.prom"
+    cfg = Config(
+        targets=[Target(host="example.com")],
+        notifiers=[],
+        state_file=tmp_path / "state.json",
+        prometheus_file=prom,
+    )
+
+    def fake_check(target, _bin):
+        res = make_result(target, "VALID", days_to_expire=60)
+        res.chain_min_expiry_days = 150
+        res.alpn = "h2"
+        return res
+
+    report = run_once(cfg, notifiers=[], check=fake_check, clock=lambda: 1000.0)
+    summary = report.to_dict()
+    assert summary["targets"][0]["alpn"] == "h2"
+    assert summary["targets"][0]["chain_min_expiry_days"] == 150
+    prom_text = prom.read_text()
+    assert "certminder_chain_min_expiry_days{" in prom_text
+    assert "certminder_cycle_duration_seconds " in prom_text
+    assert "certminder_cycle_delivery_ok 1" in prom_text
+
+
+def test_log_heartbeat_json(capsys):
+    import json
+    from certminder.scheduler import CycleReport, _log_heartbeat
+
+    report = CycleReport(
+        results=[make_result(Target(host="example.com"), "VALID")],
+        events=[],
+        delivered=True,
+    )
+    _log_heartbeat(report, log_format="json")
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["event"] == "heartbeat"
+    assert payload["targets"] == 1
+    assert payload["ok"] == 1
+    assert payload["delivered"] is True

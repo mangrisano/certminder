@@ -8,6 +8,10 @@ certinspect_bin: certinspect
 # How often the watch loop runs. Accepts s/m/h/d suffixes (e.g. 30m, 6h, 1d).
 interval: 6h
 
+# Optional random delay (0..jitter) added to each daemon sleep to spread checks
+# across multiple instances and avoid synchronized bursts. Default: 0.
+# jitter: 5m
+
 # Where the per-target state (last fingerprint, last status, sent alerts) is
 # persisted between runs. '~' is expanded.
 state_file: ~/.certminder/state.json
@@ -35,6 +39,16 @@ startup_report: true
 # quiet daemon is visibly alive. Default: true.
 heartbeat: true
 
+# Daemon log format: text (default) or json (structured JSON lines).
+# log_format: json
+
+# Optional time-bounded maintenance silences (ISO-8601 UTC timestamp required).
+# silences:
+#   - target: "*.staging.example.com:*"
+#     until: "2026-12-31T23:59:59Z"
+#     kinds: [expired, unreachable]   # omit to silence all problem kinds
+#     reason: planned renewal window
+
 # Flap dampening: a problem must be seen this many consecutive cycles before it
 # alerts (and an unreachable host must stay down that long), so a one-cycle blip
 # is ignored. Default: 1 (alert immediately).
@@ -51,6 +65,10 @@ defaults:
   # connect_timeout / read_timeout: split the single timeout if a server has a
   # slow handshake (both default to `timeout`).
   # ip_version: 4      # connect over IPv4 only (or 6 for IPv6 only); hosts only
+  # starttls: smtp     # smtp | imap | pop3 | ftp | postgres | ldap | mysql (hosts only)
+  # alpn: [h2, http/1.1]           # ALPN protocols to advertise (hosts only, certinspect >= 2.8)
+  # crl_files: [/etc/pki/ca.crl]   # local PEM/DER CRL files for offline revocation (certinspect >= 2.9)
+  # pin_sha256: "AA:BB:..."        # expected SHA-256 fingerprint (exit 7 -> PIN_MISMATCH)
   # Optional maximum-validity policy (certinspect exit code 9 ->
   # POLICY_VIOLATION). Use ONE of the two:
   #   cab_forum: true      # date-aware CA/Browser Forum cap (398->200->100->47)
@@ -85,6 +103,8 @@ notifiers:
     #    fingerprint_changed, unreachable, recovered)
   - type: webhook
     url: "https://example.com/certminder-hook"
+    # allow_private_urls: false   # set true to allow localhost/private-IP webhooks
+    # follow_redirects: false     # set true to follow HTTP 3xx redirects on POST
     # optional extra headers, e.g. an auth token from the environment
     headers:
       Authorization: "Bearer ${WEBHOOK_TOKEN}"

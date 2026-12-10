@@ -6,13 +6,14 @@ import math
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from certminder.env import EnvError, interpolate, interpolate_all, load_environment
-from certminder.models import DiscoverSource, EventKind, Target
+from certminder.models import DiscoverSource, EventKind, Silence, Target
 
 _DURATION_RE = re.compile(r"^\s*(\d+)\s*([smhd])\s*$", re.IGNORECASE)
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -44,8 +45,11 @@ _TARGET_KEYS = {
     "read_timeout",
     "retries",
     "starttls",
+    "alpn",
     "cafile",
     "capath",
+    "crl_files",
+    "pin_sha256",
     "not_after_max",
     "cab_forum",
     "require_sct",
@@ -65,6 +69,7 @@ _TARGET_KEYS = {
 _HOST_ONLY_KEYS = {
     "port",
     "starttls",
+    "alpn",
     "min_tls_version",
     "require_revocation_check",
     "check_legacy_tls",
@@ -77,7 +82,7 @@ _FILE_ONLY_KEYS = {"password_env"}
 
 # Keys that only make sense with chain verification on (certinspect rejects
 # them with --no-verify).
-_NEEDS_VERIFY_KEYS = {"cafile", "capath", "require_revocation_check"}
+_NEEDS_VERIFY_KEYS = {"cafile", "capath", "crl_files", "require_revocation_check"}
 
 
 class ConfigError(ValueError):
@@ -112,14 +117,17 @@ class Config:
     targets: list[Target]
     notifiers: list[NotifierConfig]
     discover_sources: list[DiscoverSource] = field(default_factory=list)
+    silences: list[Silence] = field(default_factory=list)
     certinspect_bin: str = "certinspect"
     interval: int = 21600  # 6h
+    jitter: int = 0
     state_file: Path = Path("~/.certminder/state.json")
     concurrency: int = 8
     prometheus_file: Path | None = None
     startup_report: bool = True
     renotify_after: int | None = None
     heartbeat: bool = True
+    log_format: str = "text"
     failure_threshold: int = 1
 
 
@@ -208,6 +216,21 @@ def _validate_values(merged: dict[str, Any], raw: dict[str, Any]) -> None:
     ip_version = merged.get("ip_version")
     if ip_version is not None and (not _is_int(ip_version) or ip_version not in (4, 6)):
         raise ConfigError(f"'ip_version' must be 4 or 6 in {raw!r}")
+    for list_key in ("alpn", "crl_files"):
+        raw_items = merged.get(list_key)
+        if raw_items is not None:
+            if not isinstance(raw_items, list) or not all(
+                isinstance(item, str) and item.strip() for item in raw_items
+            ):
+                raise ConfigError(
+                    f"{list_key!r} must be a list of non-empty strings in {raw!r}"
+                )
+            merged[list_key] = tuple(item.strip() for item in raw_items)
+    pin = merged.get("pin_sha256")
+    if pin is not None:
+        if not isinstance(pin, str) or not pin.strip():
+            raise ConfigError(f"'pin_sha256' must be a non-empty string in {raw!r}")
+        merged["pin_sha256"] = pin.strip()
 
 
 def _validate_policy_keys(merged: dict[str, Any], raw: dict[str, Any]) -> None:
@@ -223,7 +246,9 @@ def _validate_policy_keys(merged: dict[str, Any], raw: dict[str, Any]) -> None:
         )
     if merged.get("verify") is False:
         needs_verify = sorted(
-            key for key in _NEEDS_VERIFY_KEYS if merged.get(key) not in (None, False)
+            key
+            for key in _NEEDS_VERIFY_KEYS
+            if merged.get(key) not in (None, False, (), [])
         )
         if needs_verify:
             raise ConfigError(
@@ -316,6 +341,60 @@ def _build_discover_sources(
     return sources
 
 
+def _parse_silence_until(value: Any, index: int) -> float:
+    """Parse a timezone-aware ISO-8601 timestamp (or YAML datetime) to epoch."""
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.strip())
+        except ValueError as exc:
+            raise ConfigError(
+                f"silence #{index} has invalid 'until' timestamp {value!r}; "
+                "use ISO-8601 with timezone (e.g. '2026-12-10T00:00:00Z')"
+            ) from exc
+    else:
+        raise ConfigError(
+            f"silence #{index} 'until' must be an ISO-8601 timestamp with timezone"
+        )
+    if dt.tzinfo is None:
+        raise ConfigError(
+            f"silence #{index} 'until' must include a timezone (e.g. 'Z' or '+00:00')"
+        )
+    return dt.timestamp()
+
+
+def _build_silences(raw_silences: list[Any]) -> list[Silence]:
+    """Validate and parse top-level ``silences:`` maintenance windows."""
+    silences: list[Silence] = []
+    for index, entry in enumerate(raw_silences, start=1):
+        if not isinstance(entry, dict):
+            raise ConfigError(f"silence #{index} must be a mapping")
+        target = entry.get("target")
+        if not isinstance(target, str) or not target.strip():
+            raise ConfigError(f"silence #{index} requires a non-empty 'target'")
+        if "until" not in entry:
+            raise ConfigError(f"silence #{index} is missing required 'until'")
+        until = _parse_silence_until(entry["until"], index)
+        raw_kinds = entry.get("kinds")
+        kinds: tuple[str, ...] = ()
+        if raw_kinds is not None:
+            if not isinstance(raw_kinds, list):
+                raise ConfigError(f"silence #{index} 'kinds' must be a list")
+            unknown_kinds = set(raw_kinds) - _ACKNOWLEDGEABLE_PROBLEMS
+            if unknown_kinds:
+                raise ConfigError(
+                    f"silence #{index} has unknown kinds {sorted(unknown_kinds)}; "
+                    f"use one of {sorted(_ACKNOWLEDGEABLE_PROBLEMS)}"
+                )
+            kinds = tuple(raw_kinds)
+        reason = str(entry.get("reason", ""))
+        silences.append(
+            Silence(target=target.strip(), until=until, kinds=kinds, reason=reason)
+        )
+    return silences
+
+
 def _build_notifiers(raw_notifiers: list[dict[str, Any]]) -> list[NotifierConfig]:
     """Build the config's ``notifiers:`` entries, defaulting to a console sink."""
     notifiers = []
@@ -385,10 +464,17 @@ def load_config(path: str | Path) -> Config:
     _export_password_vars(targets, env)
 
     notifiers = _build_notifiers(data.get("notifiers"))
+    silences = _build_silences(data.get("silences") or [])
 
     interval = parse_duration(data.get("interval", "6h"))
     if interval <= 0:
         raise ConfigError(f"'interval' must be positive, got {interval}s")
+    jitter = parse_duration(data.get("jitter", 0))
+    if jitter < 0:
+        raise ConfigError(f"'jitter' must be >= 0, got {jitter}s")
+    log_format = data.get("log_format", "text")
+    if log_format not in ("text", "json"):
+        raise ConfigError(f"'log_format' must be 'text' or 'json', got {log_format!r}")
     try:
         concurrency = int(data.get("concurrency", 8))
     except (TypeError, ValueError) as exc:
@@ -402,8 +488,10 @@ def load_config(path: str | Path) -> Config:
         targets=targets,
         notifiers=notifiers,
         discover_sources=discover_sources,
+        silences=silences,
         certinspect_bin=data.get("certinspect_bin", "certinspect"),
         interval=interval,
+        jitter=jitter,
         state_file=Path(
             data.get("state_file", "~/.certminder/state.json")
         ).expanduser(),
@@ -420,5 +508,6 @@ def load_config(path: str | Path) -> Config:
             else None
         ),
         heartbeat=bool(data.get("heartbeat", True)),
+        log_format=log_format,
         failure_threshold=max(1, int(data.get("failure_threshold", 1))),
     )

@@ -103,20 +103,26 @@ def _connection_args(target: Target) -> list[str]:
 
 
 def _trust_args(is_file: bool, target: Target) -> list[str]:
-    """How the chain is validated: STARTTLS and custom trust anchors."""
+    """How the chain is validated: STARTTLS, ALPN, custom trust anchors, CRLs."""
     args: list[str] = []
     if not is_file and target.starttls:
         args += ["--starttls", target.starttls]
+    if not is_file and target.alpn:
+        args += ["--alpn", ",".join(target.alpn)]
     if target.cafile:
         args += ["--cafile", target.cafile]
     if target.capath:
         args += ["--capath", target.capath]
+    for crl_file in target.crl_files:
+        args += ["--crl-file", crl_file]
     return args
 
 
 def _policy_args(is_file: bool, target: Target) -> list[str]:
-    """Opt-in policy checks (all surface as exit code 9)."""
+    """Opt-in policy checks (all surface as exit code 9, or 7 for --pin)."""
     args: list[str] = []
+    if target.pin_sha256:
+        args += ["--pin", target.pin_sha256]
     # Maximum-validity policy: --cab-forum tracks the shrinking CA/Browser
     # Forum cap by date, --not-after-max pins an explicit limit.
     if target.cab_forum:
@@ -254,15 +260,26 @@ def check_target(target: Target, bin_path: str = "certinspect") -> CheckResult:
             error=(proc.stderr or proc.stdout or "").strip() or "inspection failed",
         )
 
+    raw_chain_min = info.get("chain_min_expiry_days")
+    chain_min_expiry_days = (
+        raw_chain_min
+        if isinstance(raw_chain_min, int) and not isinstance(raw_chain_min, bool)
+        else None
+    )
+    raw_alpn = info.get("alpn")
+    alpn = raw_alpn if isinstance(raw_alpn, str) else None
+
     return CheckResult(
         target=target,
         reachable=True,
         status=_status_from(proc.returncode, info),
         exit_code=proc.returncode,
         days_to_expire=info.get("days_to_expire"),
+        chain_min_expiry_days=chain_min_expiry_days,
         fingerprint=info.get("fingerprint_sha256"),
         revocation=info.get("revocation_status"),
         chain_trusted=info.get("chain_trusted"),
         hostname_match=info.get("hostname_match"),
+        alpn=alpn,
         raw=info,
     )

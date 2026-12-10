@@ -338,3 +338,65 @@ def test_check_file_target(monkeypatch):
     result = check_target(Target(file="/etc/certs/leaf.pem"))
     assert result.status == "VALID"
     assert result.target.name == "/etc/certs/leaf.pem"
+
+
+@pytest.mark.parametrize("protocol", ["postgres", "ldap", "mysql"])
+def test_build_command_supports_new_starttls_protocols(protocol):
+    cmd = build_command("certinspect", Target(host="db.internal", starttls=protocol))
+    assert cmd[cmd.index("--starttls") + 1] == protocol
+
+
+def test_build_command_includes_alpn_and_crl_files():
+    target = Target(
+        host="example.com",
+        alpn=("h2", "http/1.1"),
+        crl_files=("/etc/pki/ca.crl", "/etc/pki/inter.crl"),
+    )
+    cmd = build_command("certinspect", target)
+    assert cmd[cmd.index("--alpn") + 1] == "h2,http/1.1"
+    crl_indices = [i for i, arg in enumerate(cmd) if arg == "--crl-file"]
+    assert [cmd[i + 1] for i in crl_indices] == [
+        "/etc/pki/ca.crl",
+        "/etc/pki/inter.crl",
+    ]
+
+
+def test_build_command_file_target_omits_alpn_but_keeps_crl_files():
+    target = Target(
+        file="/etc/certs/leaf.pem",
+        alpn=("h2",),
+        crl_files=("/etc/pki/ca.crl",),
+    )
+    cmd = build_command("certinspect", target)
+    assert "--alpn" not in cmd
+    assert cmd[cmd.index("--crl-file") + 1] == "/etc/pki/ca.crl"
+
+
+def test_check_extracts_alpn_and_chain_min_expiry_days(monkeypatch):
+    info = [
+        {
+            "days_to_expire": 90,
+            "chain_min_expiry_days": 180,
+            "alpn": "h2",
+            "fingerprint_sha256": "AA:BB",
+        }
+    ]
+    monkeypatch.setattr(subprocess, "run", _fake_run(json.dumps(info), 0))
+    result = check_target(Target(host="example.com", alpn=("h2", "http/1.1")))
+    assert result.alpn == "h2"
+    assert result.chain_min_expiry_days == 180
+
+
+def test_check_ignores_non_int_chain_min_expiry_days(monkeypatch):
+    info = [{"days_to_expire": 90, "chain_min_expiry_days": True, "alpn": 123}]
+    monkeypatch.setattr(subprocess, "run", _fake_run(json.dumps(info), 0))
+    result = check_target(Target(host="example.com"))
+    assert result.chain_min_expiry_days is None
+    assert result.alpn is None
+
+
+def test_build_command_includes_pin_sha256():
+    cmd = build_command(
+        "certinspect", Target(host="example.com", pin_sha256="AA:BB:CC")
+    )
+    assert cmd[cmd.index("--pin") + 1] == "AA:BB:CC"

@@ -62,6 +62,51 @@ def test_webhook_warns_on_plain_http_without_printing_the_url(capsys):
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://localhost/hook",
+        "https://sub.localhost/hook",
+        "https://127.0.0.1/hook",
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.5/hook",
+    ],
+)
+def test_webhook_blocks_private_and_loopback_urls_by_default(url):
+    from certminder.notifiers.webhook import WebhookNotifier
+
+    with pytest.raises(ValueError, match="allow_private_urls"):
+        WebhookNotifier(url)
+    # Explicit opt-in succeeds.
+    notifier = WebhookNotifier(url, allow_private_urls=True)
+    assert notifier.allow_private_urls is True
+
+
+def test_webhook_blocks_dns_resolving_to_private_ip(monkeypatch, capsys):
+    import socket
+    from certminder.notifiers.webhook import WebhookNotifier
+
+    def fake_getaddrinfo(_host, _port, **_kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    notifier = WebhookNotifier("https://rebind.example/hook")
+    assert notifier.send([_event()]) is False
+    assert "non-public IP" in capsys.readouterr().err
+
+
+def test_webhook_refuses_redirects_by_default():
+    import urllib.error
+    import urllib.request
+    from certminder.notifiers.webhook import _NoRedirectHandler
+
+    req = urllib.request.Request("https://hooks.example/a", method="POST")
+    with pytest.raises(urllib.error.HTTPError, match="redirect refused"):
+        _NoRedirectHandler().redirect_request(
+            req, None, 302, "Found", {}, "https://169.254.169.254/"
+        )
+
+
 def test_build_notifier_unknown_type():
     with pytest.raises(ValueError):
         build_notifier("does-not-exist", {})

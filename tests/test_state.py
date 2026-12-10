@@ -121,6 +121,22 @@ def test_roundtrip_preserves_pending(tmp_path):
     assert state.pending == {"example.com:443|unreachable": 1}
 
 
+@pytest.mark.parametrize(
+    "bad_entry",
+    [
+        {"active_alerts": "not-a-list"},
+        {"active_alerts": [123]},
+        {"notified_at": {"k": float("nan")}},
+        {"pending": {"k": -1}},
+        {"pending": {"k": True}},
+        {"last_seen": float("inf")},
+    ],
+)
+def test_from_dict_rejects_corrupt_field_shapes(bad_entry):
+    with pytest.raises((TypeError, ValueError)):
+        TargetState.from_dict(bad_entry)
+
+
 def test_corrupt_state_file_is_ignored(tmp_path):
     path = tmp_path / "state.json"
     path.write_text("{ not json")

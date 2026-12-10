@@ -8,12 +8,42 @@ cycle).
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from certminder.atomic import atomic_write
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None  # type: ignore[assignment]
+
+
+@contextlib.contextmanager
+def state_lock(path: str | Path) -> Iterator[None]:
+    """Serialize concurrent writers sharing the same state file.
+
+    Uses an advisory lock on ``<path>.lock`` so overlapping cron invocations
+    wait for each other instead of reading stale state, sending duplicate
+    alerts, and overwriting each other's updates.
+    """
+    if fcntl is None:  # pragma: no cover - non-POSIX platforms
+        yield
+        return
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target.with_name(f"{target.name}.lock")
+    with open(lock_path, "a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 @dataclass
@@ -41,14 +71,60 @@ class TargetState:
 
     @classmethod
     def from_dict(cls, data: dict) -> TargetState:
-        last_seen = data.get("last_seen")
+        if not isinstance(data, dict):
+            raise TypeError("state entry must be a mapping")
+        fingerprint = data.get("fingerprint")
+        if fingerprint is not None and not isinstance(fingerprint, str):
+            raise TypeError("fingerprint must be a string or null")
+        status = data.get("status")
+        if status is not None and not isinstance(status, str):
+            raise TypeError("status must be a string or null")
+
+        raw_alerts = data.get("active_alerts", [])
+        if not isinstance(raw_alerts, list) or not all(
+            isinstance(a, str) for a in raw_alerts
+        ):
+            raise TypeError("active_alerts must be a list of strings")
+
+        raw_notified = data.get("notified_at", {})
+        if not isinstance(raw_notified, dict):
+            raise TypeError("notified_at must be a mapping")
+        notified_at: dict[str, float] = {}
+        for k, v in raw_notified.items():
+            if not isinstance(k, str) or isinstance(v, bool):
+                raise TypeError("notified_at must map strings to finite numbers")
+            fv = float(v)
+            if not math.isfinite(fv):
+                raise ValueError("notified_at timestamp must be finite")
+            notified_at[k] = fv
+
+        raw_pending = data.get("pending", {})
+        if not isinstance(raw_pending, dict):
+            raise TypeError("pending must be a mapping")
+        pending: dict[str, int] = {}
+        for k, v in raw_pending.items():
+            if not isinstance(k, str) or isinstance(v, bool) or not isinstance(v, int):
+                raise TypeError("pending must map strings to integers")
+            if v < 0:
+                raise ValueError("pending count must be >= 0")
+            pending[k] = v
+
+        raw_last_seen = data.get("last_seen")
+        last_seen: float | None = None
+        if raw_last_seen is not None:
+            if isinstance(raw_last_seen, bool):
+                raise TypeError("last_seen must be a finite number or null")
+            last_seen = float(raw_last_seen)
+            if not math.isfinite(last_seen):
+                raise ValueError("last_seen must be finite")
+
         return cls(
-            fingerprint=data.get("fingerprint"),
-            status=data.get("status"),
-            active_alerts=list(data.get("active_alerts", [])),
-            notified_at=dict(data.get("notified_at", {})),
-            pending=dict(data.get("pending", {})),
-            last_seen=None if last_seen is None else float(last_seen),
+            fingerprint=fingerprint,
+            status=status,
+            active_alerts=list(raw_alerts),
+            notified_at=notified_at,
+            pending=pending,
+            last_seen=last_seen,
         )
 
 
