@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-10
+
 ### Added
 
 - `certminder validate -c FILE` validates the YAML configuration and all
@@ -532,7 +534,8 @@ not sign the leaf`), so the notification says _why_ the chain failed and how
 - CLI subcommands: `once`, `run`, `check`.
 - Test suite covering config, engine (mocked), evaluator and state.
 
-[Unreleased]: https://github.com/mangrisano/certminder/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/mangrisano/certminder/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/mangrisano/certminder/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/mangrisano/certminder/compare/v2.5.2...v2.6.0
 [2.5.2]: https://github.com/mangrisano/certminder/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/mangrisano/certminder/compare/v2.5.0...v2.5.1
