@@ -17,7 +17,20 @@ services:
     image: certminder:prod
     container_name: certminder
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     command: run -c /etc/certminder/certminder.yml
+    healthcheck:
+      test: ["CMD", "certminder", "--version"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     env_file:
       - path: .env
         required: false

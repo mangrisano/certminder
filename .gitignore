@@ -18,3 +18,4 @@ state.json
 
 # local-only Copilot instructions / GitHub workspace files
 .github/copilot-instructions.md
+.github/instructions/postman-*.instructions.md

@@ -1,0 +1,432 @@
+{
+  "title": "certminder — TLS Certificate Monitoring",
+  "uid": "certminder-overview",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "15s",
+  "tags": ["tls", "certificates", "certminder"],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Active Problems",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "sum(certminder_certificate_problem) or vector(0)", "refId": "A" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Targets Reachable",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "sum(certminder_target_up)", "refId": "A" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Notification Delivery",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "FAILED", "color": "red" },
+                "1": { "text": "OK", "color": "green" }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "certminder_cycle_delivery_ok", "refId": "A" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Last Cycle Age",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 21600 },
+              { "color": "red", "value": 86400 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "time() - certminder_last_run_timestamp_seconds", "refId": "A" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Active Problems by Node",
+      "gridPos": { "x": 0, "y": 4, "w": 16, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{ "displayName": "Problem", "desc": false }]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "filterable": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Problem" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-background" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "expired": { "color": "dark-red" },
+                      "critical": { "color": "red" },
+                      "revoked": { "color": "dark-red" },
+                      "chain_untrusted": { "color": "red" },
+                      "hostname_mismatch": { "color": "red" },
+                      "pin_mismatch": { "color": "dark-red" },
+                      "policy_violation": { "color": "red" },
+                      "unreachable": { "color": "purple" },
+                      "expiring": { "color": "orange" },
+                      "weak_crypto": { "color": "orange" },
+                      "chain_expiring": { "color": "orange" }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "Value": true
+            },
+            "indexByName": {
+              "target": 0,
+              "problem": 1,
+              "host": 2,
+              "port": 3
+            },
+            "renameByName": {
+              "target": "Target",
+              "problem": "Problem",
+              "host": "Host",
+              "port": "Port"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "expr": "certminder_certificate_problem == 1",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Unreachable Nodes",
+      "gridPos": { "x": 16, "y": 4, "w": 8, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "filterable": true }
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "Value": true,
+              "status": true,
+              "port": true
+            },
+            "indexByName": {
+              "target": 0,
+              "host": 1
+            },
+            "renameByName": {
+              "target": "Target",
+              "host": "Host"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "expr": "certminder_target_up == 0",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "All Nodes — Leaf Certificate Expiry & Status",
+      "gridPos": { "x": 0, "y": 13, "w": 24, "h": 11 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{ "displayName": "Days Left", "desc": false }]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "filterable": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Days Left" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-background" } },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "dark-red", "value": null },
+                    { "color": "red", "value": 0 },
+                    { "color": "orange", "value": 15 },
+                    { "color": "green", "value": 30 }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Status" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-background" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "VALID": { "color": "green" },
+                      "EXPIRING": { "color": "orange" },
+                      "CRITICAL": { "color": "red" },
+                      "EXPIRED": { "color": "dark-red" },
+                      "CHAIN_UNTRUSTED": { "color": "red" },
+                      "HOSTNAME_MISMATCH": { "color": "red" },
+                      "REVOKED": { "color": "dark-red" },
+                      "PIN_MISMATCH": { "color": "dark-red" },
+                      "POLICY_VIOLATION": { "color": "red" },
+                      "UNREACHABLE": { "color": "purple" }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "indexByName": {
+              "target": 0,
+              "status": 1,
+              "Value": 2,
+              "host": 3,
+              "port": 4
+            },
+            "renameByName": {
+              "target": "Target",
+              "status": "Status",
+              "Value": "Days Left",
+              "host": "Host",
+              "port": "Port"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "expr": "sort(certminder_certificate_expiry_days)",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Chain Minimum Days to Expiry (Intermediates / Roots)",
+      "gridPos": { "x": 0, "y": 24, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{ "displayName": "Chain Days Left", "desc": false }]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "filterable": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Chain Days Left" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-background" } },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "red", "value": null },
+                    { "color": "orange", "value": 30 },
+                    { "color": "green", "value": 90 }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "port": true
+            },
+            "indexByName": {
+              "target": 0,
+              "Value": 1,
+              "host": 2,
+              "status": 3
+            },
+            "renameByName": {
+              "target": "Target",
+              "Value": "Chain Days Left",
+              "host": "Host",
+              "status": "Status"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "expr": "sort(certminder_chain_min_expiry_days)",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Cycle Duration",
+      "gridPos": { "x": 12, "y": 24, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "certminder_cycle_duration_seconds", "refId": "A" }
+      ]
+    }
+  ]
+}

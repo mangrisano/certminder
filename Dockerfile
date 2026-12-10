@@ -31,7 +31,7 @@ FROM python:3.13-slim
 # heartbeat) appear immediately in `docker logs`/journald, not block-buffered.
 ENV PYTHONUNBUFFERED=1
 COPY --from=build /dist/*.whl /tmp/
-RUN pip install --no-cache-dir /tmp/*.whl certinspect \
+RUN pip install --no-cache-dir /tmp/*.whl \
     && rm -rf /tmp/*.whl \
     && useradd --system --no-create-home --uid 10001 certminder \
     && mkdir -p /var/lib/certminder \
@@ -39,6 +39,9 @@ RUN pip install --no-cache-dir /tmp/*.whl certinspect \
 
 USER certminder
 VOLUME ["/var/lib/certminder"]
+
+HEALTHCHECK --interval=5m --timeout=10s --start-period=30s --retries=3 \
+    CMD ["certminder", "--version"]
 
 ENTRYPOINT ["certminder"]
 CMD ["run", "-c", "/etc/certminder/certminder.yml"]
